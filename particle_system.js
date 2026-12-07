@@ -16,7 +16,8 @@ class ParticleSystem {
 
   // 이동 → 물체들과 상호작용 → 수명이 다하면 삭제 → 그리기
   run(interactors) {
-    fill(100, 170, 255);
+    stroke(100, 170, 255);
+    strokeWeight(3);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       let p = this.particles[i];
       p.update();
