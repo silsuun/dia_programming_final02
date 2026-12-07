@@ -3,6 +3,7 @@ class Interactor {
   constructor(x, y, sound) {
     this.pos = createVector(x, y);
     this.sound = sound;
+    this.field = null; // 소리가 남긴 색 (자식 클래스가 반지름에 맞춰 만듦)
   }
 
   interact(p) {}  // 자식 클래스가 각자 구현
@@ -10,6 +11,13 @@ class Interactor {
 
   contains(x, y) {
     return dist(x, y, this.pos.x, this.pos.y) < 15;
+  }
+
+  // 소리를 내고, 소리가 났으면 그 소리를 색으로 바꿔 충돌 위치에 스며들게 함
+  ring(p, name, freq, type, maxVol) {
+    if (!this.sound.play(name, freq, type, maxVol)) return;
+    let offset = p5.Vector.sub(p.pos, this.pos);
+    this.field.deposit(offset, freq, type, 0.25 + 0.5 * this.sound.volume);
   }
 }
 
@@ -19,16 +27,18 @@ class Repeller extends Interactor {
     super(x, y, sound);
     this.strength = 300;
     this.r = 50; // 이 거리 안을 지나가면 소리
+    this.field = new ColorField(this.r, 24);
   }
 
   interact(p) {
     let dir = p5.Vector.sub(p.pos, this.pos); // 바깥 방향
     let d = max(dir.mag(), 20); // 너무 가까우면 힘이 폭주하지 않게
     p.applyForce(dir.setMag(this.strength / (d * d)));
-    if (d < this.r) this.sound.play("repel", map(d, 0, this.r, 120, 250), "triangle", 0.25);
+    if (d < this.r) this.ring(p, "repel", map(d, 0, this.r, 120, 250), "triangle", 0.25);
   }
 
   show() {
+    this.field.show(this.pos.x, this.pos.y);
     fill("tomato");
     circle(this.pos.x, this.pos.y, 20);
   }
@@ -40,16 +50,18 @@ class Attractor extends Interactor {
     super(x, y, sound);
     this.strength = 300;
     this.r = 50;
+    this.field = new ColorField(this.r, 24);
   }
 
   interact(p) {
     let dir = p5.Vector.sub(this.pos, p.pos); // 안쪽 방향
     let d = max(dir.mag(), 20);
     p.applyForce(dir.setMag(this.strength / (d * d)));
-    if (d < this.r) this.sound.play("attract", map(d, 0, this.r, 2000, 1000), "square", 0.08);
+    if (d < this.r) this.ring(p, "attract", map(d, 0, this.r, 2000, 1000), "square", 0.08);
   }
 
   show() {
+    this.field.show(this.pos.x, this.pos.y);
     fill("lightgreen");
     circle(this.pos.x, this.pos.y, 20);
   }
@@ -60,6 +72,7 @@ class Obstacle extends Interactor {
   constructor(x, y, sound, r) {
     super(x, y, sound);
     this.r = r;
+    this.field = new ColorField(r, 40);
   }
 
   interact(p) {
@@ -73,7 +86,7 @@ class Obstacle extends Interactor {
 
     // 위치 → 음높이 (왼쪽 낮음, 오른쪽 높음)
     let freq = map(p.pos.x, this.pos.x - this.r, this.pos.x + this.r, 400, 1600, true);
-    this.sound.play("object", freq, "sine", 0.3);
+    this.ring(p, "object", freq, "sine", 0.3);
   }
 
   contains(x, y) {
@@ -83,5 +96,6 @@ class Obstacle extends Interactor {
   show() {
     fill(220, 210, 190);
     circle(this.pos.x, this.pos.y, this.r * 2);
+    this.field.show(this.pos.x, this.pos.y);
   }
 }

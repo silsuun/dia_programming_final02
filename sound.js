@@ -13,10 +13,11 @@ class Sound {
   }
 
   // name: 소리 종류 (종류별로 30ms에 한 번만)
+  // 실제로 소리가 났으면 true (그 소리만 색이 됨)
   play(name, freq, type, maxVol) {
-    if (!this.ctx) return;
+    if (!this.ctx) return false;
     let now = this.ctx.currentTime;
-    if (now - (this.last[name] ?? -1) < 0.03) return;
+    if (now - (this.last[name] ?? -1) < 0.03) return false;
     this.last[name] = now;
 
     let osc = this.ctx.createOscillator();
@@ -28,5 +29,6 @@ class Sound {
     osc.connect(gain).connect(this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.3);
+    return true;
   }
 }
