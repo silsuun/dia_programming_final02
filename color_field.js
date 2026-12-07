@@ -1,122 +1,121 @@
-// 충돌 소리 → 색. 색은 맞은 자리에 스며들어 물체 안에서 천천히 퍼지고, 사라지지 않고 섞임.
-// 색이 섞인 물체는 비눗방울처럼 무지갯빛으로 일렁임.
+// 물체 안에 스며든 물감이 퍼지고 섞이는 곳.
+// 물방울(색의 3원색)이 닿은 자리에 물감이 스며들고 → 번지듯 퍼지고 → 만나면 물감처럼 섞임(감산 혼합).
+// 섞인 색이 천천히 소용돌이치듯 일렁여 비눗방울 막처럼 보임.
 
-// 파형 → 채도: 사인파는 맑고 옅게, 사각파는 진하게
-const WAVE_SAT = { sine: 0.55, triangle: 0.75, square: 0.9 };
-
-// 소리 → RGB (0~1). 음높이(로그) → 색상: 낮은 소리 빨강 … 높은 소리 보라
-function soundToRgb(freq, type) {
-  let h = map(Math.log2(freq), Math.log2(100), Math.log2(2000), 0, 300, true);
-  return hsvToRgb(h, WAVE_SAT[type] ?? 0.7, 1);
-}
-
-function hsvToRgb(h, s, v) {
-  let f = (n) => {
-    let k = (n + h / 60) % 6;
-    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
-  };
-  return [f(5), f(3), f(1)];
-}
+// 색의 3원색. ink: 이 물감이 흡수하는 빛 (R, G, B 순)
+const PIGMENTS = [
+  { name: "청록", ink: [1, 0, 0], show: [0, 180, 235] },
+  { name: "자홍", ink: [0, 1, 0], show: [235, 0, 140] },
+  { name: "노랑", ink: [0, 0, 1], show: [255, 225, 0] },
+];
 
 class ColorField {
-  // radius: 색이 퍼질 수 있는 원의 반지름, n: 격자 크기 (n×n)
-  constructor(radius, n = 40) {
+  // radius: 물감이 퍼질 원의 반지름, n: 격자 크기 (n×n)
+  constructor(radius, n = 64) {
     this.radius = radius;
     this.n = n;
     this.cell = (2 * radius) / n;
     let size = n * n;
-    // 물감: 색(r,g,b)은 양(a)을 곱한 값으로 저장 → 섞으면 자연스럽게 평균이 됨
-    this.r = new Float32Array(size);
-    this.g = new Float32Array(size);
-    this.b = new Float32Array(size);
-    this.a = new Float32Array(size);
+    // 각 칸에 스며든 물감의 양 (청록, 자홍, 노랑)
+    this.ch = [new Float32Array(size), new Float32Array(size), new Float32Array(size)];
     this.inside = new Uint8Array(size);
+    this.perm = new Float32Array(size); // 스며드는 정도: 칸마다 조금씩 달라서 번짐이 울퉁불퉁해짐
     let c = (n - 1) / 2;
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++)
-        this.inside[y * n + x] = dist(x, y, c, c) <= n / 2 + 0.5 ? 1 : 0;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        let i = y * n + x;
+        this.inside[i] = dist(x, y, c, c) <= n / 2 ? 1 : 0;
+        this.perm[i] = 0.25 + 0.75 * noise(x * 0.12 + radius, y * 0.12);
+      }
+    }
     this.img = createImage(n, n);
-    this.coverage = 0; // 물체가 색으로 덮인 정도 (0~1)
+    this.base = [242, 238, 230]; // 물감이 없을 때의 바탕색
   }
 
-  // offset: 물체 중심 → 충돌 위치. 그 자리에 색을 한 방울 떨어뜨림
-  deposit(offset, freq, type, amount) {
-    let [cr, cg, cb] = soundToRgb(freq, type);
-    let gx = (offset.x + this.radius) / this.cell;
-    let gy = (offset.y + this.radius) / this.cell;
+  // offset: 물체 중심 → 닿은 위치. 그 자리에 물감 한 방울이 스며듦
+  deposit(offset, pigment, amount = 2.5) {
+    let gx = (offset.x + this.radius) / this.cell - 0.5;
+    let gy = (offset.y + this.radius) / this.cell - 0.5;
     let n = this.n;
     for (let y = Math.floor(gy - 2); y <= gy + 2; y++) {
       for (let x = Math.floor(gx - 2); x <= gx + 2; x++) {
         if (x < 0 || y < 0 || x >= n || y >= n) continue;
         let i = y * n + x;
         if (!this.inside[i]) continue;
-        let w = amount * Math.exp(-((x - gx) ** 2 + (y - gy) ** 2) / 2);
-        this.r[i] += cr * w;
-        this.g[i] += cg * w;
-        this.b[i] += cb * w;
-        this.a[i] += w;
+        this.ch[pigment][i] += amount * Math.exp(-((x - gx) ** 2 + (y - gy) ** 2) / 1.5);
       }
     }
   }
 
-  // 확산: 각 칸이 이웃과 조금씩 물감을 나눔 (원 밖으로는 새지 않음)
-  diffuse(k = 0.18) {
+  // 번짐: 이웃 칸과 물감을 나눔. 스며드는 정도(perm)가 칸마다 달라 자연스럽게 번짐
+  diffuse(k = 0.1) {
     let n = this.n;
-    for (let ch of [this.r, this.g, this.b, this.a]) {
+    for (let ch of this.ch) {
       let old = ch.slice();
-      for (let y = 0; y < n; y++) {
-        for (let x = 0; x < n; x++) {
+      for (let y = 1; y < n - 1; y++) {
+        for (let x = 1; x < n - 1; x++) {
           let i = y * n + x;
           if (!this.inside[i]) continue;
-          let sum = 0;
+          let d = 0;
           for (let j of [i - 1, i + 1, i - n, i + n]) {
-            let ok = j >= 0 && j < n * n && this.inside[j] && Math.abs((j % n) - x) <= 1;
-            sum += ok ? old[j] : old[i];
+            if (!this.inside[j]) continue; // 원 밖으로는 새지 않음
+            d += (this.perm[i] + this.perm[j]) * 0.5 * (old[j] - old[i]);
           }
-          ch[i] = old[i] + k * (sum / 4 - old[i]);
+          ch[i] = old[i] + k * d;
         }
       }
     }
   }
 
-  // 색 → 이미지. 비눗방울 막처럼 위치·시간에 따라 색상이 조금씩 돌아감
+  // 격자 사이 위치의 값 (양선형 보간)
+  sample(arr, x, y, fallback) {
+    let n = this.n;
+    let x0 = Math.floor(x), y0 = Math.floor(y);
+    if (x0 < 0 || y0 < 0 || x0 >= n - 1 || y0 >= n - 1) return fallback;
+    let fx = x - x0, fy = y - y0;
+    let i = y0 * n + x0;
+    return (arr[i] * (1 - fx) + arr[i + 1] * fx) * (1 - fy) +
+           (arr[i + n] * (1 - fx) + arr[i + n + 1] * fx) * fy;
+  }
+
+  // 물감 → 색. 감산 혼합: 물감이 많을수록 그 빛을 더 흡수 (청록+노랑=초록, 자홍+노랑=빨강 …)
+  // 그릴 때만 소용돌이: 중심에서의 거리마다 휘는 각도가 달라 색이 비눗방울 막처럼 휘감겨 보임
+  // (물감 자체는 옮기지 않아서 색이 뭉개지지 않음)
   render(t) {
     let n = this.n;
+    let c = (n - 1) / 2;
     this.img.loadPixels();
     let px = this.img.pixels;
-    let total = 0;
-    let c = (n - 1) / 2;
-    for (let y = 0; y < n; y++) {
-      for (let x = 0; x < n; x++) {
-        let i = y * n + x;
-        let p = i * 4;
-        let a = this.a[i];
-        if (!this.inside[i] || a < 0.001) {
-          px[p + 3] = 0;
-          continue;
-        }
-        let alpha = 1 - Math.exp(-a * 1.5);
-        total += alpha;
-        let r = this.r[i] / a, g = this.g[i] / a, b = this.b[i] / a;
-
-        // 막의 두께가 일렁이는 것처럼: 소용돌이 모양으로 색상 회전
-        let dx = x - c, dy = y - c;
-        let film = Math.sin(Math.hypot(dx, dy) * 0.35 - t * 0.8 + Math.atan2(dy, dx) * 2)
-                 + 0.6 * Math.sin(dx * 0.2 + t * 0.5) * Math.cos(dy * 0.23 - t * 0.4);
-        [r, g, b] = rotateHue(r, g, b, film * 0.7);
-
-        // 비눗방울은 맑고 밝음: 흰빛을 조금 섞음
-        px[p] = 255 * (r * 0.85 + 0.15);
-        px[p + 1] = 255 * (g * 0.85 + 0.15);
-        px[p + 2] = 255 * (b * 0.85 + 0.15);
-        px[p + 3] = 255 * alpha * 0.9;
+    for (let i = 0; i < n * n; i++) {
+      let p = i * 4;
+      let x = i % n, y = (i - x) / n;
+      let dx = x - c, dy = y - c;
+      let rr = Math.hypot(dx, dy) / c; // 0(중심) ~ 1(가장자리)
+      let w = 0.5 * Math.sin(rr * 4 - t * 0.5) * (1 - rr * 0.5);
+      let sx = c + dx * Math.cos(w) + dy * Math.sin(w);
+      let sy = c - dx * Math.sin(w) + dy * Math.cos(w);
+      if (!this.inside[i]) {
+        // 원 밖 칸은 바탕색으로 (확대할 때 가장자리가 어둡게 번지지 않게, 어차피 원 모양으로 잘림)
+        px[p] = this.base[0];
+        px[p + 1] = this.base[1];
+        px[p + 2] = this.base[2];
+        px[p + 3] = 255;
+        continue;
       }
+      let absorb = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        let amt = this.sample(this.ch[k], sx, sy, this.ch[k][i]);
+        for (let rgb = 0; rgb < 3; rgb++) absorb[rgb] += PIGMENTS[k].ink[rgb] * amt;
+      }
+      // 아무리 진해도 빛이 조금은 비쳐서(최소 30%) 비눗방울처럼 맑게
+      for (let rgb = 0; rgb < 3; rgb++)
+        px[p + rgb] = this.base[rgb] * (0.3 + 0.7 * Math.exp(-absorb[rgb] * 1.2));
+      px[p + 3] = 255;
     }
     this.img.updatePixels();
-    this.coverage = total / (n * n * 0.785);
   }
 
-  // (cx, cy)에 그리기: 색이 퍼진 막 + 덮인 만큼 비눗방울 광택
+  // (cx, cy)에 그리기: 물감이 퍼진 원 + 비눗방울 같은 광택
   show(cx, cy) {
     let t = millis() / 1000;
     this.diffuse();
@@ -131,34 +130,16 @@ class ColorField {
     image(this.img, cx - R, cy - R, 2 * R, 2 * R);
     ctx.restore();
 
-    let cov = constrain(this.coverage * 1.5, 0, 1);
-    if (cov < 0.01) return;
     push();
-    // 무지갯빛 테두리
-    colorMode(HSB, 360, 100, 100, 1);
     noFill();
-    strokeWeight(1.5);
-    let seg = 24;
-    for (let s = 0; s < seg; s++) {
-      let a = (TWO_PI * s) / seg;
-      stroke((a * 57.3 + t * 40) % 360, 50, 100, 0.6 * cov);
-      arc(cx, cy, 2 * R, 2 * R, a, a + TWO_PI / seg + 0.01);
-    }
-    // 반짝이는 하이라이트 두 개
+    stroke(255, 90);
+    strokeWeight(1.2);
+    circle(cx, cy, 2 * R);
     noStroke();
-    fill(0, 0, 100, 0.35 * cov);
-    ellipse(cx - R * 0.4, cy - R * 0.45, R * 0.45, R * 0.25);
-    fill(0, 0, 100, 0.2 * cov);
+    fill(255, 70);
+    ellipse(cx - R * 0.4, cy - R * 0.45, R * 0.5, R * 0.28);
+    fill(255, 50);
     circle(cx + R * 0.45, cy + R * 0.5, R * 0.12);
     pop();
   }
-}
-
-// RGB 색상 회전 (angle: 라디안)
-function rotateHue(r, g, b, angle) {
-  let c = Math.cos(angle), s = Math.sin(angle);
-  let nr = r * (0.299 + 0.701 * c + 0.168 * s) + g * (0.587 - 0.587 * c + 0.330 * s) + b * (0.114 - 0.114 * c - 0.497 * s);
-  let ng = r * (0.299 - 0.299 * c - 0.328 * s) + g * (0.587 + 0.413 * c + 0.035 * s) + b * (0.114 - 0.114 * c + 0.292 * s);
-  let nb = r * (0.299 - 0.300 * c + 1.250 * s) + g * (0.587 - 0.588 * c - 1.050 * s) + b * (0.114 + 0.886 * c - 0.203 * s);
-  return [constrain(nr, 0, 1), constrain(ng, 0, 1), constrain(nb, 0, 1)];
 }
