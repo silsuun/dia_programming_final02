@@ -2,12 +2,14 @@
 // 물방울(색의 3원색)이 닿은 자리에 물감이 스며들고 → 번지듯 퍼지고 → 만나면 물감처럼 섞임(감산 혼합).
 // 섞인 색이 천천히 소용돌이치듯 일렁여 비눗방울 막처럼 보임.
 
-// 색의 3원색. ink: 이 물감이 흡수하는 빛 (R, G, B 순)
+// 색의 3원색. ink: 이 물감이 흡수하는 빛 (R, G, B 순), show: 물방울 색
 const PIGMENTS = [
   { name: "청록", ink: [1, 0, 0], show: [0, 180, 235] },
   { name: "자홍", ink: [0, 1, 0], show: [235, 0, 140] },
   { name: "노랑", ink: [0, 0, 1], show: [255, 225, 0] },
 ];
+const BRIGHT = 0.45; // 아무리 진해도 비치는 빛 (클수록 밝고 투명)
+const DEPTH = 1.6;   // 물감의 진하기 (작을수록 연하고 투명)
 
 class ColorField {
   // radius: 물감이 퍼질 원의 반지름, n: 격자 크기 (n×n)
@@ -102,14 +104,21 @@ class ColorField {
         px[p + 3] = 255;
         continue;
       }
-      let absorb = [0, 0, 0];
+      // 색은 물감의 "양"이 아니라 "비율"로 정함 → 세 색이 아무리 쌓여도 검게 되지 않음
+      // (양은 진하기에만 쓰이고, 진하기도 일정 이상은 올라가지 않음)
+      let amt = [0, 0, 0];
+      let total = 0;
       for (let k = 0; k < 3; k++) {
-        let amt = this.sample(this.ch[k], sx, sy, this.ch[k][i]);
-        for (let rgb = 0; rgb < 3; rgb++) absorb[rgb] += PIGMENTS[k].ink[rgb] * amt;
+        amt[k] = this.sample(this.ch[k], sx, sy, this.ch[k][i]);
+        total += amt[k];
       }
-      // 아무리 진해도 빛이 조금은 비쳐서(최소 30%) 비눗방울처럼 맑게
-      for (let rgb = 0; rgb < 3; rgb++)
-        px[p + rgb] = this.base[rgb] * (0.3 + 0.7 * Math.exp(-absorb[rgb] * 1.2));
+      let strength = 1 - Math.exp(-total * 0.8); // 0(물감 없음) ~ 1(충분히 스며듦)
+      for (let rgb = 0; rgb < 3; rgb++) {
+        let absorb = 0;
+        for (let k = 0; k < 3; k++) if (total > 0) absorb += PIGMENTS[k].ink[rgb] * (amt[k] / total);
+        // 빛이 최소 BRIGHT만큼은 비쳐서 밝고 투명하게
+        px[p + rgb] = this.base[rgb] * (BRIGHT + (1 - BRIGHT) * Math.exp(-absorb * strength * DEPTH));
+      }
       px[p + 3] = 255;
     }
     this.img.updatePixels();
